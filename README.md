@@ -1,25 +1,71 @@
 # MCC Companion Brain
 
-A Python teammate for [Minecraft Console Client](https://github.com/MCCTeam/Minecraft-Console-Client). Connect to MCC's built-in MCP server, remember places and plans across sessions, and wake on mentions or world conditions. Python 3.11+ standard library only.
+**English** · [简体中文](README.zh-CN.md)　|　[Setup](#setup) · [Codex](#codex) · [Standalone](#standalone) · [Permissions](#permissions) · [Troubleshooting](#troubleshooting)
 
-你说「明天我们去海边建个家吧」，队友可以先记成提议。等你下次上线，它能想起这件事。至于在哪里动工、要不要拆东西，得另行决定。
+Give a Minecraft Java Edition character a memory, a voice, and a reason to check back tomorrow. **[Minecraft Console Client (MCC)](https://github.com/MCCTeam/Minecraft-Console-Client) logs into the game. This Python project connects to it.** You can use an MCP client such as Codex or run a model directly.
 
-这个仓库只有普通 Minecraft 的 Python 大脑。客户端使用上游 MCC 的实验性 MCP 服务。玩模组整合包请看独立的 [GTNH Companion](https://github.com/colorfulLCAT3/GTNH-Companion)。
+> **You, in Codex** · “Remember the beach at 120, 64, −80. Maybe we should build there tomorrow.”
+>
+> **Later, in a fresh session** · “Where was that beach? Did we decide to move?”
 
-## 先离线试
+The brain can store a landmark and a proposal separately. A fresh session can retrieve both from disk. No building or demolition has been authorized. Try this example below, even with Minecraft closed.
 
-在仓库根目录运行。单测使用本地模拟值，不需要账号、API Key 或服务器。
+**Python 3.11+ · Standard library only · MIT · Experimental**
 
-```sh
+Playing GregTech: New Horizons 2.9.3? Use [GTNH Companion](https://github.com/colorfulLCAT3/GTNH-Companion) for its custom Forge client, quest book and ore tools.
+
+## What can it do?
+
+| You want to… | Use | What happens |
+| --- | --- | --- |
+| Check your character from Codex | `--stdio` | Your MCP client can query health, inventory, players, entities and blocks supported by MCC. |
+| Give the character a local task | `--ask` | A model can inspect the game, reason over saved notes and call permitted tools for one turn. |
+| Let friends talk to it in game | `--listen` | A new public mention produces a draft in your terminal. Add `--chat` to post it. |
+| Remember to follow up | `schedule_wakeup` | A time, daylight condition, player presence or known landmark can trigger a one-shot review. |
+
+**A public mention is a conversation.** Standalone chat turns have no tools or private memory. Use Codex or a local `--ask` turn for tasks that need game access. A reminder never authorizes an action.
+
+## Setup
+
+These examples use PowerShell 7. Run Python commands from the repository root. For a second character alongside your own, use a separate account permitted on that server.
+
+### 1. Get the brain
+
+```powershell
+git clone https://github.com/colorfulLCAT3/MCC-Companion-Brain.git
+cd MCC-Companion-Brain
+python --version
 python -B -m unittest discover -s brain -p "test_*.py"
+New-Item -ItemType Directory -Force data/local | Out-Null
+if (!(Test-Path data/local/brain.env)) { Copy-Item brain.env.example data/local/brain.env }
 ```
 
-## 连接 MCC
+No `pip install` step. The tests run offline, without a model key. To try memory alone, jump to [Codex](#codex) now.
 
-1. 使用含 [McpServer](https://github.com/MCCTeam/Minecraft-Console-Client/blob/0ae127bd2fd4f7e4b651cad6895726b40feb0db6/MinecraftClient/ChatBots/McpServer.cs) 的 MCC 版本。先按上游说明配置一个获准使用的游戏账号与服务器。在 MCC 生成的配置中修改已有小节，避免重复定义。背包、地形、实体处理开关按需在 MCC 开启。
-2. 在 MCC 和 Python 所在进程中设置相同的环境变量 `MCC_MCP_AUTH_TOKEN`，使用自己的随机值。只绑定本机回环地址。下面是需要调整的 MCC 配置。
+Edit `data/local/brain.env`. Change the existing lines in [the template](brain.env.example). Use your exact in-game names.
+
+```dotenv
+BOT_NAME=Companion
+OWNER_PLAYERS=Alex
+REQUIRE_MENTION=true
+RESPOND_TO_NON_OWNERS=false
+MCC_MCP_URL=http://127.0.0.1:33333/mcp
+```
+
+`BOT_NAME` is the account logged into MCC. `OWNER_PLAYERS` lists the humans who can wake the listener, separated by commas. Setting `RESPOND_TO_NON_OWNERS=true` lets other players mention it too. It grants no game permissions.
+
+### 2. Enable MCC's built-in MCP server
+
+[Install MCC](https://mccteam.github.io/guide/installation.html) separately. Use a build that includes [McpServer](https://github.com/MCCTeam/Minecraft-Console-Client/blob/0ae127bd2fd4f7e4b651cad6895726b40feb0db6/MinecraftClient/ChatBots/McpServer.cs). Follow [MCC's configuration guide](https://mccteam.github.io/guide/configuration.html) to get the character online once, then quit MCC.
+
+Edit the existing sections in MCC's `MinecraftClient.ini`. Do not duplicate section headers. The three `Main.Advanced` switches are for terrain, inventory and entity queries. Enable the ones you need.
 
 ```toml
+[Main.Advanced]
+TerrainAndMovements = true
+InventoryHandling = true
+EntityHandling = true
+
 [ChatBot.McpServer]
 Enabled = true
 
@@ -31,32 +77,99 @@ RequireAuthToken = true
 AuthTokenEnvVar = "MCC_MCP_AUTH_TOKEN"
 ```
 
-3. 复制 [brain.env.example](brain.env.example) 为 `data/local/brain.env`，填实际角色名和允许唤醒它的玩家名。环境变量优先。不同存档、服务器或角色请分配不同的 MEMORY_DIR。启动 MCC 并进入游戏，然后运行 `python -B -m brain`，检查工具发现和玩家状态。此步骤不会调用模型。
+**Generate a shared local token once** in the brain folder. Skip this if you already have one. This protects the connection to MCC and is independent of your model API key.
 
-## 两种用法
-
-**接入 Codex 或其他本地 MCP 客户端**。命令为 `python -B /绝对路径/run.py --stdio`，给 MCP 子进程传入上面的 MCC 令牌。使用 Codex CLI 可注册为
-
-```sh
-codex mcp add mcc_brain -- python -B /absolute/path/to/run.py --stdio
+```powershell
+$token = python -B -c "import secrets; print(secrets.token_hex(32))"
+Add-Content data/local/brain.env "`nMCC_MCP_AUTH_TOKEN=$token"
 ```
 
-无需另配模型 API Key。先调用 search_memory、record_proposal、save_landmark、schedule_wakeup 或 mcc_player_state。MCC 离线时仍提供本地工具。重新连接后刷新工具列表。poll_events 第一次只建立公屏基线，此后每次取新点名与到期提醒。由宿主决定何时轮询。未轮询时不会自行唤醒宿主。
+**Every time you start MCC**, load that same token into the launching shell. Change the directory and executable to your installation. Keep this terminal open.
 
-**独立运行**。配置自己的 OpenAI 兼容接口或 Gemini 模型与密钥，再用下面的命令。一个角色尽量只有一个控制端。
+```powershell
+$env:MCC_MCP_AUTH_TOKEN = (Get-Content data/local/brain.env | Where-Object { $_ -match '^MCC_MCP_AUTH_TOKEN=' } | Select-Object -Last 1).Split('=', 2)[1]
+Set-Location 'D:\MCC'
+.\MinecraftClient.exe
+```
 
-```sh
-python -B -m brain --ask "看看背包，然后帮我记下明天去海边的提议"
+### 3. Verify the connection
+
+Open a **second terminal** in the brain folder. Wait for the character to join, then run
+
+```powershell
+python -B -m brain
+```
+
+Expect `MCC tools:` followed by a count and player JSON with your bot's username. This checks MCC without contacting a model. The count includes upstream tools that the brain filters out. Choose one controller below.
+
+## Codex
+
+Choose this route if you already use Codex or another MCP client. No separate model API key is needed by this project.
+
+```powershell
+$python = python -B -c "import sys; print(sys.executable)"
+$entry = (Resolve-Path .\run.py).Path
+codex mcp add mcc_brain -- $python -B $entry --stdio
+codex mcp list
+```
+
+Reopen the session. For another [MCP client](https://developers.openai.com/codex/mcp/), use the same Python executable with arguments `-B`, the absolute path to [run.py](run.py), and `--stdio`. The script resolves the local config relative to the repo. The client talks to **the brain over stdio**. Only the brain needs to talk to MCC over HTTP.
+
+**Try these two prompts in separate sessions.** They work without MCC or a Minecraft account.
+
+> Use save_landmark to save Beach in dimension 0 at (120, 64, −80). Use record_proposal to suggest building there tomorrow. Don't take any game actions.
+
+> Call search_memory. Where is Beach and what is the status of the plan?
+
+Look for the coordinates and `status: proposal`. Once connected, try “Call mcc_player_state and mcc_inventory_snapshot. What am I carrying?” If you started offline, refresh the MCP tool list first.
+
+For events, call `poll_events` once to establish the chat baseline, then again after a mention. Your MCP host decides when to poll. An open registration alone does not keep a model running.
+
+## Standalone
+
+Choose this route for a terminal assistant or an in-game chat listener. In `data/local/brain.env`, set **one** provider. Replace placeholders with values from your provider. Use a model with tool calling for local tasks.
+
+| Setting | OpenAI-compatible | Native Gemini |
+| --- | --- | --- |
+| `LLM_PROVIDER` | `openai_compatible` | `gemini` |
+| `LLM_BASE_URL` | Your API base, e.g. `https://api.openai.com/v1` | `https://generativelanguage.googleapis.com/v1beta` |
+| `LLM_MODEL` | Model ID available to you | Model ID without `models/` |
+| `LLM_API_KEY` | Your provider key | Your Gemini key |
+
+For a local OpenAI-compatible server you can use a localhost base URL and omit the key if the server allows it. Set the base URL explicitly when switching providers. Never pair one provider's key with another provider's URL. Nonempty environment variables take precedence over the file. An empty key can fall back to `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` for compatible endpoints. Check your shell before switching providers.
+
+```powershell
+python -B -m brain --ask "Check my health and inventory. Answer in English."
 python -B -m brain --listen
 ```
 
-- 本地提问支持多轮工具调用。记录写进本地 SQLite 和 Markdown，任务提议不会自行升级为授权。listen 轮询 MCC，空闲期不调用模型，收到新点名时生成草稿。提醒到期仅输出复查事件。公屏发言可能经过服务器插件改写，因此公屏回合没有本地工具权限，也不会收到私有记忆。启用监听会把点名和之前两分钟内最多八句公屏发给你配置的模型，先确认其他玩家和服务器允许。聊天记录窗口有限，断线期间可能漏消息。
-- 默认禁止所有游戏写入。给本地入口显式增加 `--move` 可开放移动、朝向、切换快捷栏等操作。加 `--chat` 可发送短文本，并允许 listen 自动发送草稿。实际工具以 MCC 公布的名称、[本地白名单](brain/agent.py)和服务器能力为准。不能执行 MCC 内部命令，禁止直接传送和危险寻路选项。
-- 对挖掘、放置、物品操作，只有本机 `--ask` 模式能用 `--permit` 传一次参数完全匹配的 JSON，例如 `{"name":"mcc_dig_block","arguments":{"x":10,"y":65,"z":20}}`。仅在确认位置与方块、获准操作后使用。一次进程中发出请求前即消耗，即使超时也不会重试。此选项不能存进 stdio 或监听配置。大模型没有控制宿主机的通用工具。
-- 本地工具会接触真实服务器数据。只把回环服务接给可信进程，别把原始 MCC 接口直接暴露给不受信任的客户端。API 额度、模型选择和服务器自动化规则由使用者自行确认。
+After the listener starts, have **Alex** type `@bot hello` in public chat. The terminal should show a `draft`. To let the character answer publicly, stop with `Ctrl+C` and restart with `python -B -m brain --listen --chat`. The default system prompt is Chinese. To change the default language, edit `CONTEXT_PROMPT` in [agent.py](brain/agent.py).
 
-## 验证范围
+The listener polls locally every two seconds by default. Idle polling makes no model calls. Each new eligible mention can incur API charges and sends up to eight preceding public messages from the last two minutes to your provider. Private and system messages are ignored. Confirm server rules and player consent first.
 
-使用上游基线 `0ae127b` 的 MCC 嵌入式 HTTP 服务、模拟的游戏能力层测试了握手、工具发现、玩家状态、时间、公屏读取与模拟发言。尚未在普通 Minecraft 服务器上验证整套行为。上游版本差异、聊天格式与功能开关会影响可用性。
+## Permissions
 
-[MIT](LICENSE) · This project is independent of MCC and Mojang.
+| Mode | Default | Explicit opt-in |
+| --- | --- | --- |
+| `--stdio` or `--ask` | Game queries and local memory tools | `--move` for movement, looking and hotbar controls. `--chat` for short public messages. |
+| `--listen` | Drafts in the terminal, reminders printed locally | `--chat` posts replies. Chat senders cannot call tools. |
+| `--ask` only | No digging, placing, transfers or item use | `--permit` allows one exact tool name and argument set for that invocation. |
+
+For Codex, append `--move` or `--chat` after `--stdio` in the server arguments, then restart the MCP server. For a single local request, try `python -B -m brain --move --ask "Look at the nearest tree without walking."` in an approved test world.
+
+For example, the permit format is `{"name":"mcc_dig_block","arguments":{"x":10,"y":65,"z":20}}`. Only supply it for a block you have personally checked and have permission to break. The grant is consumed before the request, including on timeout. See the [tool lists](brain/agent.py) for supported actions. Internal MCC commands, unsafe path flags and direct teleports are excluded.
+
+**Memory stays on disk** in `data/local/brain/memory.db`, with a readable `notes.md`. Local model turns can include those notes and tool results. Use a different `MEMORY_DIR` for each server and character. Stop the brain before backing up its entire memory directory. Keep keys, logs, memory and coordinates out of bug reports.
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| Connection refused or HTTP 401 | Is MCC in game? Did you start it from the token-bearing shell? Compare the port, route and token source. |
+| Only local tools show up | Run `python -B -m brain`, then reconnect your MCP client. Check MCC capabilities and version. |
+| No response to `@bot` | Check `BOT_NAME`, the allowlist and that the message was sent **after** startup. MCC must recognize it as public player chat. Drafts need `--chat` to go public. |
+| A reminder seems late | Run the listener or call `poll_events`. Set `player_returned` only if the player can be observed offline first. Use `player_online` for someone already online. |
+
+**Verification.** Tested with MCC's embedded HTTP MCP host at upstream revision `0ae127b` and a simulated game layer. The handshake, tool discovery, state, chat and stdio path have been exercised locally. End-to-end play on a standard live server remains unverified. Messages during disconnects can be missed.
+
+[MIT](LICENSE) · [Report a reproducible issue](https://github.com/colorfulLCAT3/MCC-Companion-Brain/issues) · Independent of MCC and Mojang.
